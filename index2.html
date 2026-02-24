@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        body { margin: 0; overflow: hidden; font-family: Arial, Helvetica, sans-serif; }
+        #info {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            color: white;
+            background: rgba(0,0,0,0.7);
+            padding: 10px;
+            border-radius: 5px;
+            pointer-events: none;
+            z-index: 100;
+        }
+    </style>
+</head>
+<body>
+    <div id="info">
+        <h3>Управление:</h3>
+        <p>1/! - Поворот 1-го кубика (золото) вокруг своей оси Y</p>
+        <p>2/@ - Поворот 2-го кубика (серебро) вокруг своей оси Y</p>
+        <p>3/# - Поворот 3-го кубика (бронза) вокруг своей оси Y</p>
+        <p>4/$ - Поворот 4-го кубика (дерево) вокруг своей оси Y</p>
+        <p>5/% - Поворот всего пьедестала вокруг его центра (ось Y)</p>
+        <p>6/7 - Поворот всего пьедестала вокруг глобальной оси Y</p>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/gl-matrix/2.8.1/gl-matrix-min.js"></script>
+    
+    <script id="vertex-shader" type="x-shader/x-vertex">
+        attribute vec3 aPosition;
+        attribute vec3 aColor;
+        
+        varying vec3 vColor;
+        
+        uniform mat4 uModelMatrix;
+        uniform mat4 uViewMatrix;
+        uniform mat4 uProjectionMatrix;
+        
+        void main() {
+            gl_Position = uProjectionMatrix * uViewMatrix * uModelMatrix * vec4(aPosition, 1.0);
+            vColor = aColor;
+        }
+    </script>
+    
+    <script id="fragment-shader" type="x-shader/x-fragment">
+        precision mediump float;
+        
+        varying vec3 vColor;
+        
+        void main() {
+            gl_FragColor = vec4(vColor, 1.0);
+        }
+    </script>
+
+    <script>
+        "use strict";
+
+        function main() {
+            const canvas = document.getElementById('glcanvas');
+            const gl = canvas.getContext('webgl');
+
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            gl.viewport(0, 0, canvas.width, canvas.height);
+            
+            const program = initShaderProgram(gl);
+            gl.useProgram(program);
+            
+            const programInfo = {
+                program: program,
+                attribLocations: {
+                    position: gl.getAttribLocation(program, 'aPosition'),
+                    color: gl.getAttribLocation(program, 'aColor'),
+                },
+                uniformLocations: {
+                    modelMatrix: gl.getUniformLocation(program, 'uModelMatrix'),
+                    viewMatrix: gl.getUniformLocation(program, 'uViewMatrix'),
+                    projectionMatrix: gl.getUniformLocation(program, 'uProjectionMatrix'),
+                },
+            };
+            
+            const cubeBuffers = createCubeBuffers(gl);
+            
+            const viewMatrix = mat4.create();
+            const projectionMatrix = mat4.create();
+            
+            // Камера
+            mat4.lookAt(viewMatrix, [5, 4, 8], [2, 0, 2], [0, 1, 0]);
+            mat4.perspective(projectionMatrix, 45 * Math.PI / 180, canvas.width / canvas.height, 0.1, 100.0);
+            
+            const cubePositions = [
+                { x: 2.0, y: 0.5, z: 2.0, color: [1.0, 0.9, 0.0] }, // Золото
+                { x: 1.0, y: -0.5, z: 2.0, color: [0.8, 0.8, 0.9] }, // Серебро
+                { x: 3.0, y: -0.5, z: 2.0, color: [0.8, 0.5, 0.2] }, // Бронза
+                { x: 2.0, y: -0.5, z: 2.0, color: [0.4, 0.2, 0.0] } // Коричневый
+            ];
+            
+            // Центр пьедестала
+            const pedestalCenter = [2.0, 0.0, 2.0];
+            
+            // Состояние вращения
+            const rotations = {
+                cube0: 0,
+                cube1: 0,
+                cube2: 0,
+                cube3: 0,
+                localPivot: 0,
+                globalPivot: 0
+            };
+            
+            // Обработка клавиш
+            window.addEventListener('keydown', (event) => {
+                const key = event.key;
+                const step = 0.1;
+                
+                switch(key) {
+                    // Золото
+                    case '1': rotations.cube0 += step; break;
+                    case '!': rotations.cube0 -= step; break;
+                    
+                    // Серебро
+                    case '2': rotations.cube1 += step; break;
+                    case '@': rotations.cube1 -= step; break;
+                    
+                    // Бронза
+                    case '3': rotations.cube2 += step; break;
+                    case '#': rotations.cube2 -= step; break;
+                    
+                    // Коричневый
+                    case '4': rotations.cube3 += step; break;
+                    case '$': rotations.cube3 -= step; break;
+                    
+                    // Локальный поворот
+                    case '5': rotations.localPivot += step; break;
+                    case '%': rotations.localPivot -= step; break;
+                    
+                    // Поворот вокруг глобальной оси
+                    case '6': rotations.globalPivot += step; break;
+                    case '7': rotations.globalPivot -= step; break;
+                }
+                
+                console.log('Rotations:', rotations);
+            });
+            
+            function render() {
+                gl.clearColor(0.0, 0.0, 0.0, 1.0);
+                gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+                gl.enable(gl.DEPTH_TEST);
+                
+                gl.uniformMatrix4fv(programInfo.uniformLocations.viewMatrix, false, viewMatrix);
+                gl.uniformMatrix4fv(programInfo.uniformLocations.projectionMatrix, false, projectionMatrix);
+                
+                // Матрица глобального вращения
+                const globalRotationMatrix = mat4.create();
+                mat4.fromYRotation(globalRotationMatrix, rotations.globalPivot);
+                
+                for (let i = 0; i < cubePositions.length; i++) {
+                    const pos = cubePositions[i];
+                    
+                    const modelMatrix = mat4.create();
+                    
+                    // 1. Базовая позиция кубика
+                    mat4.translate(modelMatrix, modelMatrix, [pos.x, pos.y, pos.z]);
+                    
+                    // 2. Вращение конкретного кубика
+                    let cubeRotation = 0;
+                    switch(i) {
+                        case 0: cubeRotation = rotations.cube0; break;
+                        case 1: cubeRotation = rotations.cube1; break;
+                        case 2: cubeRotation = rotations.cube2; break;
+                        case 3: cubeRotation = rotations.cube3; break;
+                    }
+                    mat4.rotateY(modelMatrix, modelMatrix, cubeRotation);
+                    
+                    // 3. Локальное вращение пьедестала
+                    const localPivotMatrix = mat4.create();
+                    mat4.translate(localPivotMatrix, localPivotMatrix, pedestalCenter);
+                    mat4.rotateY(localPivotMatrix, localPivotMatrix, rotations.localPivot);
+                    mat4.translate(localPivotMatrix, localPivotMatrix, [-pedestalCenter[0], -pedestalCenter[1], -pedestalCenter[2]]);
+                    mat4.multiply(modelMatrix, localPivotMatrix, modelMatrix);
+                    
+                    // 4. Глобальное вращение
+                    mat4.multiply(modelMatrix, globalRotationMatrix, modelMatrix);
+                    
+                    gl.uniformMatrix4fv(programInfo.uniformLocations.modelMatrix, false, modelMatrix);
+                    
+                    drawCube(gl, programInfo, cubeBuffers, pos.color);
+                }
+                
+                requestAnimationFrame(render);
+            }
+            
+            render();
+        }
+        
+        function createCubeBuffers(gl) {
+            const positions = [
+                -0.5, -0.5,  0.5,   0.5, -0.5,  0.5,   0.5,  0.5,  0.5,
+                -0.5, -0.5,  0.5,   0.5,  0.5,  0.5,  -0.5,  0.5,  0.5,
+                
+                -0.5, -0.5, -0.5,  -0.5,  0.5, -0.5,   0.5,  0.5, -0.5,
+                -0.5, -0.5, -0.5,   0.5,  0.5, -0.5,   0.5, -0.5, -0.5,
+                
+                -0.5,  0.5, -0.5,  -0.5,  0.5,  0.5,   0.5,  0.5,  0.5,
+                -0.5,  0.5, -0.5,   0.5,  0.5,  0.5,   0.5,  0.5, -0.5,
+                
+                -0.5, -0.5, -0.5,   0.5, -0.5, -0.5,   0.5, -0.5,  0.5,
+                -0.5, -0.5, -0.5,   0.5, -0.5,  0.5,  -0.5, -0.5,  0.5,
+                
+                0.5, -0.5, -0.5,   0.5,  0.5, -0.5,   0.5,  0.5,  0.5,
+                0.5, -0.5, -0.5,   0.5,  0.5,  0.5,   0.5, -0.5,  0.5,
+                
+                -0.5, -0.5, -0.5,  -0.5, -0.5,  0.5,  -0.5,  0.5,  0.5,
+                -0.5, -0.5, -0.5,  -0.5,  0.5,  0.5,  -0.5,  0.5, -0.5
+            ];
+            
+            const positionBuffer = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, positionBuffer);
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(positions), gl.STATIC_DRAW);
+            
+            return {
+                position: positionBuffer,
+                vertexCount: positions.length / 3
+            };
+        }
+        
+        function drawCube(gl, programInfo, buffers, color) {
+            gl.bindBuffer(gl.ARRAY_BUFFER, buffers.position);
+            gl.vertexAttribPointer(programInfo.attribLocations.position, 3, gl.FLOAT, false, 0, 0);
+            gl.enableVertexAttribArray(programInfo.attribLocations.position);
+            
+            const colors = [];
+            for (let i = 0; i < buffers.vertexCount; i++) {
+                colors.push(...color);
+            }
+            
+            const colorBuffer = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, colorBuffer);
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(colors), gl.STATIC_DRAW);
+            
+            gl.vertexAttribPointer(programInfo.attribLocations.color, 3, gl.FLOAT, false, 0, 0);
+            gl.enableVertexAttribArray(programInfo.attribLocations.color);
+            
+            gl.drawArrays(gl.TRIANGLES, 0, buffers.vertexCount);
+            
+            gl.deleteBuffer(colorBuffer);
+        }
+        
+        function initShaderProgram(gl) {
+            const vsSource = document.getElementById('vertex-shader').text;
+            const fsSource = document.getElementById('fragment-shader').text;
+            
+            const vertexShader = loadShader(gl, gl.VERTEX_SHADER, vsSource);
+            const fragmentShader = loadShader(gl, gl.FRAGMENT_SHADER, fsSource);
+            
+            const shaderProgram = gl.createProgram();
+            gl.attachShader(shaderProgram, vertexShader);
+            gl.attachShader(shaderProgram, fragmentShader);
+            gl.linkProgram(shaderProgram);
+            
+            return shaderProgram;
+        }
+        
+        function loadShader(gl, type, source) {
+            const shader = gl.createShader(type);
+            gl.shaderSource(shader, source);
+            gl.compileShader(shader);
+            
+            return shader;
+        }
+        
+        window.onload = () => {
+            if (!document.getElementById('glcanvas')) {
+                const canvas = document.createElement('canvas');
+                canvas.id = 'glcanvas';
+                document.body.appendChild(canvas);
+            }
+            main();
+        };
+    </script>
+</body>
+</html>
